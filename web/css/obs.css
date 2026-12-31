@@ -1,0 +1,330 @@
+/* 点歌姬 OBS 浏览器源样式（/stage 舞台）—— DOM 结构
+   （.stage-* 类 + data-guard-level / data-is-superchat / data-is-singing + CSS 变量）
+   发布级优化：对比度审计（正文 ≥4.5:1、大字 ≥3:1）+ 分区 + 独立公告栏 */
+
+@font-face {
+  font-family: "ZCOOL KuaiLe";
+  src: url("/font/ZCOOLKuaiLe-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("/font/HarmonyOS_Sans_SC_Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --primary: #4f46e5;                       /* 白字对比 ≈6.3:1 */
+  --superchat-price: '';
+  --superchat-color: #f0abfc;
+  --stage-song-main-text-color: #a5b4fc;    /* 半透明深底上 ≥6:1 */
+  --stage-song-user-name-color: #cbd5e1;
+  --stage-notice-bg: rgba(15,23,42,.62);
+  --stage-notice-color: #f8fafc;
+  --font-list: "Microsoft YaHei UI", sans-serif;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; }
+body {
+  font-family: var(--font-list);
+  background: transparent !important;
+  color: #fff;
+  overflow: hidden;
+}
+body.stage-body { background: transparent !important; }
+
+/* Toast（点歌结果，top-center 固定悬浮：重复/失败/成功提示统一顶部弹出） */
+.toast-wrap { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 999; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toast {
+  background: rgba(30,41,59,.95); color: #fff; padding: 10px 20px; border-radius: 10px; font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.35); animation: toast-in .3s cubic-bezier(.21,1.02,.73,1); display: flex; align-items: center; gap: 8px;
+}
+.toast.error { background: #dc2626; }   /* 白字对比 ≈4.8:1 */
+.toast.ok { background: #047857; }      /* 白字对比 ≈5.5:1 */
+@keyframes toast-in { from { opacity: 0; transform: translateY(-10px) scale(.95);} to { opacity: 1; transform: none;} }
+
+@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.45);} 50% { box-shadow: 0 0 0 6px rgba(239,68,68,0);} }
+/* 歌名超宽：单程动画由 obs.js 控制，完成后可停留。 */
+@keyframes stage-song-pp { from { transform: translateX(0); } to { transform: translateX(var(--stage-song-pp-dist, -60px)); } }
+
+/* ===== 舞台页 ===== */
+/* 视口锁定：舞台总高 = OBS 源高度（100vh），内容超高时全部由各分区内部裁切/滚动，
+   滚动队列行滑出滚动区边界即被裁切（电视节目列表效果），不会被规则条/置顶沉底遮蔽 */
+.stage-root {
+  width: 100%; height: 100vh; display: flex; flex-direction: column; align-items: center;
+  font-size: 1em; background: transparent; overflow: hidden;
+  --stage-item-gap: 5px; --stage-item-width: 100%; --stage-item-min-height: 48px;
+  --stage-item-padding-x: 14px; --stage-item-padding-y: 9px; --stage-item-radius: 10px;
+  --stage-item-margin-left: auto; --stage-item-margin-right: auto;
+  --stage-background-image: none; --stage-background-size: cover; --stage-background-repeat: no-repeat; --stage-glass-blur: 0px;
+  --stage-rules-background: rgba(17,24,39,.95); --stage-rules-border-color: rgba(255,255,255,.08);
+  --stage-rules-border-width: 1px; --stage-rules-radius: 10px; --stage-rules-backdrop-filter: blur(8px);
+  --stage-song-outline: 0 transparent; --stage-song-shadow: 0 1px 6px rgba(0,0,0,.45);
+  --stage-song-outer-outline-width: 0px; --stage-song-outer-outline-color: transparent;
+}
+.stage-root.stage-background-image::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background-image: var(--stage-background-image); background-position: center;
+  background-size: var(--stage-background-size); background-repeat: var(--stage-background-repeat);
+}
+.stage-root.stage-background-image { position: relative; isolation: isolate; }
+/* 不支持逻辑简写的内核使用等价的物理边距，保留背景覆盖范围与文字描边留白。 */
+@supports not (inset: 0) {
+  .stage-root.stage-background-image::before,
+  .stage-root.stage-song-outer-outline .stage-song-list-item-song-name::before { top: 0; right: 0; bottom: 0; left: 0; }
+}
+@supports not (padding-inline: 1px) {
+  .stage-root.stage-song-outer-outline .stage-song-list-item-song-name-track {
+    padding-left: calc(var(--stage-song-outer-outline-width) + .08em);
+    padding-right: calc(var(--stage-song-outer-outline-width) + .08em);
+  }
+}
+.stage-root.stage-background-image.stage-glass-gauss::before { filter: blur(var(--stage-glass-blur)); transform: scale(1.08); }
+.stage-root.stage-glass-fast .stage-song-list-item-root {
+  backdrop-filter: blur(var(--stage-glass-blur)); -webkit-backdrop-filter: blur(var(--stage-glass-blur));
+  background: rgba(255,255,255,.14);
+}
+.stage-song-list-root {
+  width: 100%; max-width: 680px;
+  /* 安全区只收缩内部舞台内容：四边独立 inset，外层逻辑画布始终保持完整尺寸。 */
+  padding-top: var(--stage-safe-inset-top, 10px);
+  padding-right: var(--stage-safe-inset-right, 10px);
+  padding-bottom: var(--stage-safe-inset-bottom, 10px);
+  padding-left: var(--stage-safe-inset-left, 10px);
+  /* 逻辑画布有明确宽度时必须在舞台内居中；stretch 会把缩放画布贴到左侧，
+     即使内部左右安全边距相等，视觉上也会误认为右侧安全区更大。 */
+  box-sizing: border-box; flex: 1 1 0; min-height: 0; align-self: center;
+  display: flex; flex-direction: column;
+}
+
+/* 纵向分层容器：公告栏(可选) / 标题 / 规则条 / 置顶区 / 滚动队列 / 置低区 / 规则条 / 公告栏
+   固定层（标题/规则条/置顶/置低/公告）z-index 高于滚动区（z-index:10）；
+   只用 overflow 裁切。直播姬内核在 clip-path + 长列表位移的组合下会漏绘中间行。 */
+.stage-zones-root { width: 100%; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; align-self: stretch; }
+/* 一级区块通过 DOM 顺序排列，而不是缩放后用绝对坐标补偿。队列区（含置顶/置底）
+   独占剩余高度，任何位置均可安全放置；其它区块按内容高度占位。 */
+.stage-section { width: 100%; min-width: 0; flex: 0 0 auto; position: relative; z-index: 20; }
+.stage-section-queue { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-self: stretch; }
+.stage-song-list-quest-rule-container:empty { display: none; }
+
+.stage-song-list-root-top { width: 100%; display: flex; justify-content: center; position: relative; z-index: 20; }
+.stage-song-list-root-top-content { width: 100%; height: 46px; background: var(--primary); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 16px; color: #fff; font-weight: 700; }
+.stage-root.stage-title-no-box .stage-song-list-root-top-content {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+.stage-song-list-quest-rule-container { width: 100%; display: flex; justify-content: center; padding: 6px 0; position: relative; z-index: 20; }
+.stage-song-list-quest-rule-root {
+  position: relative; z-index: 3000;              /* 内容层高于主题装饰层，规则条文字始终可读 */
+  display: flex; flex-wrap: wrap;                 /* 自然多行折行：项与项之间换行，不裁切、不滚动 */
+  gap: 7px 16px;                                  /* 行距 7px / 项距 16px */
+  align-items: center; padding: 8px 16px; font-size: var(--stage-rules-font-size, 14.5px);
+  background: var(--stage-rules-background); color: #e5e7eb; border-radius: var(--stage-rules-radius); margin-bottom: 10px;
+  backdrop-filter: var(--stage-rules-backdrop-filter); -webkit-backdrop-filter: var(--stage-rules-backdrop-filter);
+  border: var(--stage-rules-border-width) solid var(--stage-rules-border-color);
+  max-width: 100%;
+}
+.stage-root.stage-rules-no-box .stage-song-list-quest-rule-root {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+/* 规则条子项：项内不折行、不收缩，项与项之间自然换行 */
+.stage-quest-rule-song-count-root, .stage-quest-rule-title-root, .stage-quest-rule-superchat-root,
+.stage-quest-rule-prefix-root, .stage-quest-rule-pred-normal-root, .stage-quest-rule-pred-medal-root,
+.stage-quest-rule-pred-guard-jz-root, .stage-quest-rule-pred-guard-td-root, .stage-quest-rule-pred-guard-zd-root,
+.stage-quest-rule-stop-quest-root, .stage-quest-rule-halt-root, .stage-quest-rule-hint-root, .stage-quest-rule-time-root {
+  flex-shrink: 0; white-space: nowrap;
+}
+.stage-quest-rule-song-count-root { display: flex; flex-direction: column; align-items: center; color: #f8fafc; font-weight: 800; font-size: 1em; }
+.stage-quest-rule-song-count-root::after { content: "已唱"; font-size: .7586em; color: #d1d5db; }
+.stage-quest-rule-title-root { color: #e5e7eb; font-weight: 600; }
+.stage-quest-rule-superchat-root { display: flex; flex-direction: column; align-items: center; color: #f8fafc; font-weight: 800; font-size: 1em; }
+.stage-quest-rule-superchat-root::after { content: "SC最低"; font-size: .7586em; color: #d1d5db; }
+.stage-quest-rule-prefix-root { display: flex; flex-direction: column; align-items: center; color: #f8fafc; font-weight: 800; font-size: 1em; }
+.stage-quest-rule-prefix-root::after { content: "前缀"; font-size: .7586em; color: #d1d5db; }
+.stage-quest-rule-pred-medal-root { display: flex; align-items: center; gap: 3px; color: #f8fafc; font-weight: 700; font-size: .8966em; }
+.stage-quest-rule-pred-normal-root { color: #86efac; font-weight: 700; font-size: .8966em; }
+.stage-quest-rule-pred-guard-jz-root, .stage-quest-rule-pred-guard-td-root, .stage-quest-rule-pred-guard-zd-root {
+  color: #e5e7eb; font-weight: 700; font-size: .8966em;
+}
+.stage-quest-rule-stop-quest-root { display: flex; align-items: center; gap: 4px; color: #fb7185; font-weight: 800; font-size: .9655em; }
+.stage-quest-rule-halt-root { display: none; color: #fbbf24; font-weight: 700; font-size: .8966em; }
+.stage-quest-rule-halt-root.active { display: flex; align-items: center; }
+.stage-quest-rule-time-root { color: #e5e7eb; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stage-quest-rule-hint-root { color: #d1d5db; font-size: .8276em; }
+
+/* 置顶/置低独立区（固定，不参与滚动动画；空则隐藏）。
+   三段视觉分组：与滚动队列之间加间距 + 细分隔线（仅当该区有内容时）
+   multi=多行竖排；single=单行横向（内容超宽时由 obs.js 滚动并在每轮后停留） */
+.stage-pin-top-zone, .stage-pin-bottom-zone { width: 100%; position: relative; z-index: 15; }
+.stage-pin-top-zone:empty, .stage-pin-bottom-zone:empty { display: none; }
+.stage-pin-top-zone:not(:empty) {
+  margin-bottom: 12px; padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.stage-pin-bottom-zone:not(:empty) {
+  margin-top: 12px; padding-top: 8px;
+  border-top: 1px solid rgba(255,255,255,.08);
+}
+.stage-pin-top-zone.single, .stage-pin-bottom-zone.single { overflow: hidden; }
+.stage-pin-row-track { display: flex; align-items: stretch; gap: 10px; width: 100%; }
+.stage-pin-row-track.scrollable { width: max-content; }
+.stage-pin-row-track .stage-song-list-item-root { flex-shrink: 0; }
+.stage-song-list-item-index-pin-top { color: #fcd34d; }
+.stage-song-list-item-index-pin-bottom { color: #7dd3fc; }
+
+/* 滚动队列（垂直循环滚动只作用于本区；overflow:hidden 裁切，
+   min-height 保底至少可见一行）。避免 clip-path/isolation 生成的嵌套合成层，
+   以兼容直播姬对超长滚动列表的绘制。 */
+.stage-song-list-container {
+  list-style: none; overflow: hidden; position: relative; z-index: 10;
+  flex: 1 1 0; min-height: 48px; width: 100%; padding: 4px 0; align-self: stretch;
+}
+/* 滚动轨道：双份内容连续无缝上滚。主队列用 relative top 配合 requestAnimationFrame
+   同步显示帧，避免提前创建 GPU 纹理导致直播姬漏绘未滚到的行。 */
+.stage-song-list-track { display: block; width: 100%; position: relative; top: 0; will-change: auto; }
+/* 长队列仅保留可见行与少量缓冲行。绝对定位保持原始行坐标；仅这个短轨道由
+   JS 合成层平移，不会创建覆盖完整长列表的大纹理，规避直播姬漏绘中后段歌曲。 */
+.stage-song-list-track.stage-song-list-track-virtual {
+  position: relative;
+  /* 虚拟轨道只含一屏左右内容，可安全交给合成器平移；完整长列表仍不用 transform。 */
+  will-change: transform;
+  backface-visibility: hidden;
+}
+.stage-song-list-virtual-row { position: absolute; left: 0; width: 100%; }
+.stage-song-list-track-virtual .stage-song-list-virtual-row > .stage-song-list-item-root,
+.stage-song-list-track-virtual .stage-song-list-virtual-row > .stage-song-list-item-gap {
+  margin-top: 0; margin-bottom: 0;
+}
+.stage-song-list-track-virtual .stage-song-list-virtual-row > .stage-song-list-item-root { height: 100%; }
+/* 列表无需循环时保留自然排版。此前用 space-between 强行撑满滚动区，
+   会把两首歌拉到屏幕两端，令“条目之间间距”设置完全失效。空余区域属于
+   队列的可用容量，不应伪装成歌曲间距。 */
+.stage-song-list-track.stage-song-list-track-fill {
+  min-height: 0; display: block;
+}
+/* 循环边界空行（最后一条滚出后、回第一条前） */
+.stage-song-list-item-gap { display: block; width: 100%; }
+.stage-song-list-item-root {
+  display: flex; align-items: center; gap: 12px; box-sizing: border-box;
+  width: var(--stage-item-width); min-height: var(--stage-item-min-height); padding: var(--stage-item-padding-y) var(--stage-item-padding-x);
+  margin-top: var(--stage-item-gap); margin-bottom: var(--stage-item-gap);
+  margin-left: var(--stage-item-margin-left); margin-right: var(--stage-item-margin-right);
+  background: linear-gradient(90deg, rgba(15,23,42,.55), rgba(15,23,42,.32));
+  border-radius: var(--stage-item-radius); color: #fff; border: 1px solid rgba(255,255,255,.06); min-width: 0;
+  backdrop-filter: blur(4px); position: relative;
+}
+.stage-root.stage-items-no-box .stage-song-list-container .stage-song-list-item-root {
+  background: transparent !important; border-color: transparent !important; backdrop-filter: none !important;
+}
+.stage-pin-no-box .stage-song-list-item-root {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+.stage-song-list-item-index-root { min-width: 30px; width: auto; height: 30px; padding: 0 4px; border-radius: 50%; background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-sizing: border-box; }
+.stage-song-list-item-index-root.index-custom-background:not(.index-mode-plain):not(.index-mode-list) {
+  background-color: var(--stage-index-background) !important;
+  background-image: none !important;
+}
+.stage-song-list-item-index { font-size: .78em; font-weight: 800; color: #e5e7eb; }
+.stage-song-list-item-index-root.index-mode-plain { min-width: 0; height: auto; padding: 0; background: transparent; border-radius: 0; }
+.stage-song-list-item-index-root.index-mode-circled { min-width: 30px; padding: 0 5px; background: transparent; border: 1px solid rgba(255,255,255,.62); border-radius: 999px; }
+.stage-song-list-item-index-root.index-mode-list { min-width: 34px; height: auto; padding: 0; background: transparent; border-radius: 0; justify-content: flex-start; }
+/* 主体内容：歌名（可横向往返滚动）+ 用户名；默认用户名在歌名右侧（username-right），
+   可切换 username-bottom（歌名下方两行，旧行为） */
+.stage-song-list-item-main-content-root { flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 10px; padding-right: 0; }
+.stage-song-list-item-main-content-root.username-bottom { flex-direction: column; align-items: stretch; gap: 3px; }
+.stage-song-list-item-main-content-root.has-side-tags.has-right-sc.has-status-tags { padding-right: 148px; }
+.stage-song-list-item-main-content-root.has-side-tags.has-right-sc:not(.has-status-tags) { padding-right: 104px; }
+.stage-song-list-item-main-content-root.has-side-tags.has-status-tags:not(.has-right-sc) { padding-right: 62px; }
+/* 浏览器源内核不同时也必须保持单行：换行会撑高条目、使列表窗口提前裁切。
+   文字宽度由外层轨道裁切，obs.js 再用其真实 scrollWidth 启动横向滚动。 */
+.stage-song-list-item-song-name-track { flex: 1; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.stage-song-list-item-song-name { display: inline-block; position: relative; isolation: isolate; max-width: none; white-space: nowrap !important; word-break: keep-all; overflow-wrap: normal; word-wrap: normal; font-size: 1.06em; font-weight: 700; color: var(--stage-song-main-text-color); text-shadow: var(--stage-song-shadow); -webkit-text-stroke: var(--stage-song-outline); }
+/* 外描边（衬底）：伪元素是主歌名的底层副本，主文字保持原字形且覆盖其内侧。
+   内部安全边距 = 外描边宽度 + 0.08em，随字号变化，避免轨道的 overflow 裁掉衬底。 */
+.stage-root.stage-song-outer-outline .stage-song-list-item-song-name-track {
+  padding-inline: calc(var(--stage-song-outer-outline-width) + .08em);
+}
+.stage-root.stage-song-outer-outline .stage-song-list-item-song-name::before {
+  content: attr(data-stage-song-outline-text); position: absolute; inset: 0; z-index: -1;
+  display: block; width: max-content; color: var(--stage-song-outer-outline-color);
+  -webkit-text-fill-color: var(--stage-song-outer-outline-color);
+  -webkit-text-stroke: var(--stage-song-outer-outline-width) var(--stage-song-outer-outline-color);
+  text-shadow: none; white-space: inherit; font: inherit; line-height: inherit; pointer-events: none;
+}
+.stage-song-list-item-song-name-track.pp-active > * { will-change: transform; }
+/* 歌名与点歌人/身份徽章可作为一个整体滚动；标记在任何布局下都紧贴点歌人。 */
+.stage-song-list-item-main-content-root.song-meta-scroll-layout { min-width: 0; }
+.stage-song-meta-scroll-content { display: inline-flex; align-items: center; gap: 10px; width: max-content; min-width: max-content; white-space: nowrap; }
+.stage-song-list-item-user-name-track { display: block; min-width: 0; max-width: 100%; width: 100%; overflow: hidden; white-space: nowrap; flex: 0 1 auto; }
+.stage-song-list-item-user-name-root.independent-user-scroll { min-width: 0; max-width: 100%; flex: 0 0 auto; overflow: hidden; }
+.stage-song-list-item-main-content-root.username-auto-bottom { flex-direction: column; align-items: stretch; gap: 3px; }
+.username-auto-bottom > .stage-song-list-item-song-name-track, .username-bottom > .stage-song-list-item-song-name-track { flex: 0 0 auto; width: 100%; }
+.stage-song-list-item-user-name-track > .stage-song-list-item-user-name-scroll-content { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.stage-song-list-item-user-name-track.pp-active > * { will-change: transform; }
+.stage-song-list-item-user-name-root { font-size: .75em; color: var(--stage-song-user-name-color); display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; white-space: nowrap; flex-shrink: 0; line-height: 1.2; }
+.stage-song-list-item-user-name-root > .stage-song-list-item-user-name,
+.stage-song-list-item-user-name-root > .stage-song-list-item-user-name-replaced { display: inline-flex; align-items: center; line-height: 1.2; }
+.stage-song-list-item-user-name-replaced { color: #6ee7b7; }
+.stage-song-list-item-related-name { color: #bfdbfe; font-size: .85em; }
+.stage-song-list-item-side-tags { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.stage-song-list-item-status-column { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.stage-song-list-item-status-tag { display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 10px; line-height: 1.25; padding: 0 7px; border-radius: 5px; font-weight: 700; white-space: nowrap; }
+.stage-song-list-item-is-singing { font-weight: 800; animation: pulse 1.6s infinite; }
+.stage-song-list-item-superchat-root { display: inline-flex; align-items: center; justify-content: center; }
+.stage-song-list-item-superchat-price { color: #f0abfc; font-weight: 800; font-size: 12.5px; background: rgba(240,171,252,.14); padding: 0 8px; border-radius: 999px; }
+.stage-song-list-item-main-content-root .stage-song-list-item-superchat-root.sc-tag-inline { flex: 0 0 auto; margin: 0 2px; }
+.stage-song-list-item-guard-level-root { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.stage-song-list-item-guard-level-name { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #e0e7ff; color: #3730a3; font-weight: 600; }
+.stage-song-list-item-fan-medal-root { display: inline-flex; align-items: center; flex: 0 0 auto; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #fef3c7; color: #92400e; font-weight: 600; }
+.stage-song-list-item-root .stage-song-list-item-song-name { color: var(--stage-song-main-text-color); }
+.stage-song-list-item-root .stage-song-list-item-user-name { color: var(--stage-song-user-name-color); }
+/* 反转排版 / SC 在前（SC 徽章为行级，absolute 定位由下方规则控制） */
+.stage-song-list-item-reverse { flex-direction: row-reverse; }
+.stage-song-list-item-content-reverse .stage-song-list-item-main-content-root { flex-direction: row-reverse; }
+.stage-song-list-item-content-reverse .stage-song-list-item-main-content-root.username-bottom { flex-direction: column-reverse; }
+.stage-song-list-item-content-reverse .stage-song-list-item-main-content-root.username-auto-bottom { flex-direction: column-reverse; }
+
+/* 空态：仅作用于滚动队列区（标题/规则条/公告栏照常显示）；♪ + 居中灰字 */
+.stage-song-list-empty {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 22px 14px; margin: 5px 0; border-radius: 10px; text-align: center;
+  min-height: 120px;
+  background: linear-gradient(90deg, rgba(255,255,255,.08), rgba(255,255,255,.04));
+  border: 1px dashed rgba(255,255,255,.18);
+  color: #e2e8f0; font-size: .95em;
+}
+.stage-song-list-empty-icon { font-size: 1.3em; color: #a5b4fc; }
+
+/* 独立公告栏是一级舞台区块；其位置由“舞台区块顺序”决定。任何横向滚动
+   都在本条公告内裁切，不会泄出浏览器源画布或干扰其它公告。 */
+.stage-notice-root { width: 100%; min-width: 0; margin: 4px 0 10px; overflow: hidden; }
+.stage-notice-content {
+  background: var(--stage-notice-bg);
+  color: var(--stage-notice-color);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  overflow: hidden;
+}
+.stage-notice-root.stage-notice-no-box .stage-notice-content {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+.stage-notice-multiline .stage-notice-content { white-space: pre-line; overflow-wrap: anywhere; }
+.stage-notice-single .stage-notice-content { width: 100%; white-space: nowrap; padding: 0; overflow: hidden; }
+.stage-notice-lane { width: 100%; min-width: 0; overflow: hidden; padding: 8px 0; }
+.stage-notice-lane + .stage-notice-lane { border-top: 1px solid rgba(255,255,255,.14); }
+.stage-notice-track { display: inline-flex; width: max-content; will-change: transform; }
+.stage-notice-track-item { display: inline-block; padding: 0 14px 0 64px; white-space: nowrap; }
+.stage-notice-static .stage-notice-track { width: 100%; justify-content: var(--stage-notice-justify, flex-start); transform: none !important; }
+.stage-notice-static .stage-notice-track-item {
+  /* 单行公告不滚动时，对齐选择应作用于真实文字边缘：左对齐不能再被
+     无缝滚动专用的衔接留白或静态的 14px 内边距推到中间。 */
+  padding: 0;
+}
+.stage-notice-static .stage-notice-track-item + .stage-notice-track-item { display: none; }
