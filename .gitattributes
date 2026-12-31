@@ -1,0 +1,18 @@
+# Keep source and documentation portable across Windows and Unix checkouts.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Do not attempt text conversion or language statistics for binary payloads.
+*.dll binary
+*.exe binary
+*.pyd binary
+*.lib binary
+*.whl binary
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary

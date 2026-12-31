@@ -1,0 +1,20 @@
+/* 由点歌姬主题编辑器生成，可手动修改 */
+
+
+/* 点歌姬 ThemeV1 主题样式（stage 舞台） */
+body { background: transparent !important; }
+.stage-root { position: relative; isolation: isolate; overflow: hidden; min-height: 100vh; }
+.stage-root { background: rgba(39,32,75,1.000); }
+.stage-song-list-item-root { background: rgba(255,255,255,.14) !important; border: 1px solid rgba(255,255,255,.14); }
+.stage-root { --stage-song-main-text-color: #818cf8; --stage-song-user-name-color: #a1a1aa; }
+.stage-song-list-item-index { color: #818cf8 !important; }
+.stage-song-list-item-user-name-replaced { color: #6ea88a !important; }
+.stage-song-list-root-top-content, .stage-song-list-quest-rule-root { background: rgba(39,32,75,0.550) !important; border: 1px solid rgba(255,255,255,.14); color: #818cf8; }
+.stage-quest-rule-song-count-root, .stage-quest-rule-title-root, .stage-quest-rule-prefix-root, .stage-quest-rule-pred-normal-root, .stage-quest-rule-pred-medal-root, .stage-quest-rule-pred-guard-jz-root, .stage-quest-rule-pred-guard-td-root, .stage-quest-rule-pred-guard-zd-root, .stage-quest-rule-hint-root, .stage-quest-rule-time-root, .stage-quest-rule-stop-quest-root { color: rgba(255,255,255,.88) !important; }
+.stage-quest-rule-song-count-root::after, .stage-quest-rule-superchat-root::after, .stage-quest-rule-prefix-root::after { color: rgba(255,255,255,.55) !important; }
+.stage-quest-rule-superchat-root, .stage-quest-rule-superchat-price { color: #818cf8 !important; }
+.stage-song-list-item-root { position: relative; }
+.stage-song-list-item-song-name { font-size: min(1.06em, 22px); }
+.stage-song-list-item-is-top, .stage-song-list-item-is-singing, .stage-song-list-item-is-halted { position: absolute; top: 4px; right: 8px; z-index: 3; margin: 0; }
+.stage-song-list-item-user-name-root { font-size: max(.75em, 10px); }
+.stage-song-list-root-top-content { display: none !important; }
