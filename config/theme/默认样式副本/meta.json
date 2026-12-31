@@ -1,0 +1,158 @@
+{
+  "protocol": 1,
+  "id": "默认样式副本",
+  "name": "默认样式副本",
+  "author": "",
+  "version": "",
+  "description": "",
+  "options": [
+    {
+      "id": "bg-type",
+      "type": "select",
+      "default": "color",
+      "name": "背景类型",
+      "description": "完全透明 / 纯色 / 背景图片"
+    },
+    {
+      "id": "bg-color",
+      "type": "color",
+      "default": "27204bff",
+      "name": "背景颜色",
+      "description": "支持透明通道 #RRGGBBAA"
+    },
+    {
+      "id": "bg-opacity",
+      "type": "number",
+      "default": 100,
+      "name": "不透明度",
+      "description": "0-100%，0=完全透明"
+    },
+    {
+      "id": "bg-image",
+      "type": "image",
+      "default": "",
+      "name": "背景图片",
+      "description": "主题目录内相对路径"
+    },
+    {
+      "id": "bg-image-mode",
+      "type": "select",
+      "default": "contain",
+      "name": "图片显示方式",
+      "description": "拉伸铺满 / 平铺 / 居中"
+    },
+    {
+      "id": "glass-enable",
+      "type": "switch",
+      "default": false,
+      "name": "毛玻璃",
+      "description": "是否启用模糊效果"
+    },
+    {
+      "id": "glass-strength",
+      "type": "number",
+      "default": 0,
+      "name": "模糊强度",
+      "description": "0-40px"
+    },
+    {
+      "id": "glass-type",
+      "type": "select",
+      "default": "gauss",
+      "name": "模糊类型",
+      "description": "快速模糊（仅卡片底）/ 高斯模糊（整层背景）"
+    },
+    {
+      "id": "text-color-song",
+      "type": "color",
+      "default": "818cf8",
+      "name": "歌名颜色",
+      "description": "CSS 变量 --stage-song-main-text-color"
+    },
+    {
+      "id": "text-color-user",
+      "type": "color",
+      "default": "a1a1aa",
+      "name": "用户名颜色",
+      "description": "CSS 变量 --stage-song-user-name-color"
+    },
+    {
+      "id": "text-color-index",
+      "type": "color",
+      "default": "818cf8",
+      "name": "序号颜色",
+      "description": ".stage-song-list-item-index"
+    },
+    {
+      "id": "text-color-replaced",
+      "type": "color",
+      "default": "6ea88a",
+      "name": "被替换用户名颜色",
+      "description": ".stage-song-list-item-user-name-replaced"
+    },
+    {
+      "id": "outline-enable",
+      "type": "switch",
+      "default": false,
+      "name": "文字描边",
+      "description": "歌名描边"
+    },
+    {
+      "id": "outline-color",
+      "type": "color",
+      "default": "000000",
+      "name": "描边颜色",
+      "description": "-webkit-text-stroke 颜色"
+    },
+    {
+      "id": "outline-width",
+      "type": "number",
+      "default": 1,
+      "name": "描边宽度",
+      "description": "0-10px"
+    },
+    {
+      "id": "shadow-enable",
+      "type": "switch",
+      "default": false,
+      "name": "文字阴影",
+      "description": "歌名阴影"
+    },
+    {
+      "id": "shadow-color",
+      "type": "color",
+      "default": "000000",
+      "name": "阴影颜色",
+      "description": "text-shadow 颜色"
+    },
+    {
+      "id": "shadow-blur",
+      "type": "number",
+      "default": 5,
+      "name": "阴影模糊",
+      "description": "text-shadow 模糊半径"
+    },
+    {
+      "id": "board-title-enable",
+      "type": "switch",
+      "default": false,
+      "name": "显示顶部标题栏",
+      "description": "关=隐藏顶部横幅"
+    },
+    {
+      "id": "board-title-text",
+      "type": "text",
+      "default": "",
+      "name": "标题文字",
+      "description": "空=使用全局点歌板标题"
+    },
+    {
+      "id": "notice-enable",
+      "type": "switch",
+      "default": true,
+      "name": "显示公告栏",
+      "description": "公告栏默认开启"
+    }
+  ],
+  "thirdPartyCopyrights": []
+}
