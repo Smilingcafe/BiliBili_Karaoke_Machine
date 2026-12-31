@@ -1,0 +1,58 @@
+# Python interpreter environments and bytecode
+.venv/
+venv/
+env/
+/runtime/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Local configuration, runtime data and logs. The public source tree retains
+# only its reviewed theme definitions and config/README.md; all live data stays ignored.
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.xls
+*.xlsx
+*.xlsm
+*.pem
+*.key
+*.pfx
+*.p12
+logs/
+data/
+config/*
+!config/README.md
+!config/theme/
+!config/theme/**
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+*.spec
+
+# The source repository installs locked dependencies from requirements.txt.
+# Do not accidentally publish bundled binaries.
+vendor/
+node_modules/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
