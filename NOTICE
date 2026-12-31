@@ -1,0 +1,14 @@
+点歌姬
+
+Copyright (C) 2026 点歌姬贡献者
+
+本仓库中未另行标注许可证或版权声明的原创代码和文档，采用 GNU Affero
+General Public License, version 3（AGPL-3.0-only）授权。完整许可证文本见
+根目录 LICENSE。
+
+第三方 Python 依赖、Qt/PySide6、内置字体及用户自行添加的资源不因本声明而
+被重新授权，仍适用其随附的许可证或版权声明；清单见 THIRD_PARTY_NOTICES.md。
+
+若将本程序作为网络服务提供给其他用户，部署者必须遵守 AGPL 第 13 条，向
+该服务的用户提供正在运行版本的对应源代码。公开部署时，请在服务页面或
+部署说明中给出对应 Git tag 或 commit 的可访问源码地址。
