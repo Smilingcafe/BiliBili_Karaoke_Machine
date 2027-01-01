@@ -672,6 +672,8 @@ class RoomDanmakuClient:
         self._login_cookies = {}
         self._login_uid = 0
         self._login_persisted = False
+        self._host_cursor = 0
+        self._connect_generation = 0
 
     @property
     def is_connected(self):
@@ -708,8 +710,10 @@ class RoomDanmakuClient:
             self._login_uid = 0
             self._login_persisted = False
 
-    def connect(self, room_id: str):
+    def connect(self, room_id: str, cancelled=None):
         with self._conn_lock:
+            if cancelled and cancelled():
+                return False
             self.disconnect()
             self._closing = False
             # 房间号通道使用游客或扫码登录会话，不依赖开放平台身份码及开发者凭据。
@@ -717,38 +721,58 @@ class RoomDanmakuClient:
                 log.warning("房间号为空，忽略连接")
                 return False
             self._room_input = str(room_id).strip()
-            try:
-                real_id, token, hosts = fetch_danmu_info(self._room_input, self._login_cookies)
-                host = (hosts[0] or {}).get("host") or "broadcastlv.chat.bilibili.com"
-                wss_port = (hosts[0] or {}).get("wss_port") or 443
-                url = f"wss://{host}:{wss_port}/sub"
-                self.real_room_id = real_id
-                # 无登录态仍兼容游客 buvid；已登录时优先使用二维码会话带来的 buvid/UID。
-                _buv = dict(_fetch_buvid())
-                _buv.update(self._login_cookies)
-                auth = {"uid": self._login_uid, "roomid": real_id, "protover": 3,
-                        "platform": "web", "type": 2, "key": token,
-                        "buvid": _buv.get("buvid3") or ""}
-            except Exception as e:
+            generation = self._connect_generation
+            room_input = self._room_input
+            cookies = dict(self._login_cookies)
+            uid = self._login_uid
+        # 网络取数不占用连接锁；手动取消可立刻使旧请求失效，不等待 HTTP 超时。
+        try:
+            real_id, token, hosts = fetch_danmu_info(room_input, cookies)
+            with self._conn_lock:
+                if generation != self._connect_generation or (cancelled and cancelled()):
+                    return False
+                candidates = hosts or [{}]
+                endpoint = candidates[self._host_cursor % len(candidates)] or {}
+                self._host_cursor += 1
+            host = endpoint.get("host") or "broadcastlv.chat.bilibili.com"
+            wss_port = endpoint.get("wss_port") or 443
+            url = f"wss://{host}:{wss_port}/sub"
+            # 无登录态仍兼容游客 buvid；已登录时优先使用二维码会话带来的 buvid/UID。
+            _buv = dict(_fetch_buvid())
+            _buv.update(cookies)
+            auth = {"uid": uid, "roomid": real_id, "protover": 3,
+                    "platform": "web", "type": 2, "key": token,
+                    "buvid": _buv.get("buvid3") or ""}
+        except Exception as e:
+            with self._conn_lock:
+                if generation != self._connect_generation:
+                    return False
                 self.real_room_id = None
                 log.error("获取弹幕信息失败 %s: %s", room_id, e)
                 self.info = None
                 return False
+        with self._conn_lock:
+            if generation != self._connect_generation or (cancelled and cancelled()):
+                return False
+            self.real_room_id = real_id
             log.info("房间号通道就绪 room=%s token=%s host=%s", real_id, bool(token), host)
-            self._run_ws(url, json.dumps(auth, ensure_ascii=False), self._login_cookies)
+            self._run_ws(url, json.dumps(auth, ensure_ascii=False), cookies)
             return True
 
     def disconnect(self):
         with self._conn_lock:
+            self._connect_generation += 1
             self._closing = True
             self._hb_stop.set()
             ws = self._ws
             self._ws = None
             if ws:
-                try:
-                    ws.close()
-                except Exception:
-                    pass
+                def close_socket():
+                    try:
+                        ws.close()
+                    except Exception:
+                        pass
+                threading.Thread(target=close_socket, daemon=True, name="danmu-close").start()
             self.real_room_id = None
             self._auth_ok = False
 
@@ -759,6 +783,9 @@ class RoomDanmakuClient:
         self._auth_ok = False
 
         def on_open(ws):
+            if ws is not self._ws or stop.is_set():
+                ws.close()
+                return
             log.info("弹幕 WS 已连接，发送鉴权")
             ws.send(authority_packet(auth_body), opcode=websocket.ABNF.OPCODE_BINARY)
 
@@ -791,12 +818,19 @@ class RoomDanmakuClient:
             if not self._closing and self.on_disconnect:
                 self.on_disconnect()
 
+        cookie_header = "; ".join("%s=%s" % (k, v) for k, v in (cookies or {}).items())
+        ws = websocket.WebSocketApp(url, on_open=on_open, on_message=on_message,
+                                    on_error=on_error, on_close=on_close, cookie=cookie_header or None)
+        self._ws = ws
+
         def runner():
-            cookie_header = "; ".join("%s=%s" % (k, v) for k, v in (cookies or {}).items())
-            ws = websocket.WebSocketApp(url, on_open=on_open, on_message=on_message,
-                                        on_error=on_error, on_close=on_close, cookie=cookie_header or None)
-            self._ws = ws
-            ws.run_forever(ping_interval=0)
+            try:
+                if stop.is_set():
+                    return
+                ws.run_forever(ping_interval=0)
+            finally:
+                if ws is self._ws:
+                    on_close(ws, None, None)
 
         self._ws_thread = threading.Thread(target=runner, daemon=True, name="danmu-ws")
         self._ws_thread.start()
@@ -814,6 +848,8 @@ class RoomDanmakuClient:
     def _handle_notify(self, obj: dict):
         if obj.get("__auth_fail"):
             log.error("弹幕鉴权失败")
+            if self._ws:
+                self._ws.close()
             return
         if obj.get("__auth"):
             self._auth_ok = True

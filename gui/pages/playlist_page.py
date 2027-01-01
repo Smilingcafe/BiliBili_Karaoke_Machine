@@ -389,7 +389,6 @@ class PlaylistPage(Page):
         except OSError as e:
             self.mw.toast("读取文件失败：%s" % e, "error")
             return
-        self._excel_path = path
         self._excel_generation = getattr(self, "_excel_generation", 0) + 1
         generation = self._excel_generation
         filename = path.split("/")[-1].split("\\")[-1]

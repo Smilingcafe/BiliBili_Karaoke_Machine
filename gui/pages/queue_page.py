@@ -29,6 +29,7 @@ UNDO_HISTORY_LIMIT = 20  # 人为队列操作至少保留 10 次；额外余量�
 # 点歌人信息区固定为截图最大间距的约 70%。它随时间戳整体移动，但自身宽度不随窗口尺寸逐像素变化，避免拖动窗口时 ID 在日期左侧来回虚晃。
 REQUESTER_COLUMN_WIDTH = 270
 TIME_COLUMN_WIDTH = 156  # 跨年时间同样完整展示。
+ACTION_COLUMN_WIDTH = 106  # 演唱图标使用紧凑点击槽，四槽固定占位，避免窄窗口过度压缩歌名。
 
 
 def sc_badge_style(price):
@@ -223,7 +224,6 @@ class DragList(QListWidget):
         self._dragged_id = current.data(Qt.ItemDataRole.UserRole) if current else None
         self._dragged_segment = self._song_segment(dragged_row.song)
         self._dragged_row = dragged_row
-        self._drag_old_ids = self._song_ids()
         self._drag_undo_snapshot = self.page._queue_snapshot()
         self.page._drag_count += 1
         self._drag_active = True
@@ -335,9 +335,8 @@ class DragList(QListWidget):
         if not self.page.drag_allowed():
             return
         # destinationRow 是“移除前”的模型坐标，向下拖动时会偏一位；按拖拽歌曲在最终列表中的位置提交，确保保存结果和用户所见位置一致。
-        ids = self._song_ids()
         dragged_id = getattr(self, "_dragged_id", None)
-        if dragged_id not in ids:
+        if dragged_id is None:
             return
         segment = getattr(self, "_dragged_segment", None)
         group_ids = []
@@ -353,11 +352,6 @@ class DragList(QListWidget):
         self.page.renumber_visible_rows()
         self.page.submit_sort(group_ids, dragged_id, segment,
                               undo_snapshot=getattr(self, "_drag_undo_snapshot", None))
-
-    def _song_ids(self):
-        return [self.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.count())
-                if self.item(i).data(Qt.ItemDataRole.UserRole) is not None]
-
 
 class SCSoftDivider(QWidget):
     # 自动置顶 SC 与普通队列之间的轻量视觉分隔，不承担任何交互。
@@ -398,12 +392,12 @@ class SongRow(QWidget):
         outer.setSpacing(3)
 
 
-        def icon_button(symbol, callback, tip, *, line_trash=False, enabled=True, compact=False):
+        def icon_button(symbol, callback, tip, *, line_trash=False, enabled=True, compact=False, icon_name=None):
             # 紧凑的无文字图标按钮，保证操作列不改变文字列对齐。
             control = QToolButton(self)
-            side = 14 if compact else 28
-            if line_trash:
-                control.setIcon(line_icon("trash", size=17))
+            side = 14 if compact else 22 if icon_name else 28
+            if line_trash or icon_name:
+                control.setIcon(line_icon(icon_name or "trash", size=17))
                 control.setIconSize(QSize(17, 17))
             elif compact or symbol == "⋮":
                 control.setIcon(line_icon("copy" if compact else "more", size=12 if compact else 18))
@@ -539,11 +533,23 @@ class SongRow(QWidget):
         self._requester_cell = requester_cell
         t.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         l1.addWidget(t)
-        # 删除、更多固定在整行最右侧；取消点歌放入右键菜单，避免高频误触。
+        # 演唱、完成、删除与更多共用线条图标样式；固定操作列避免不同状态挤动其余列。
         quick_actions = QWidget(self)
+        quick_actions.setFixedWidth(ACTION_COLUMN_WIDTH)
         quick_layout = QHBoxLayout(quick_actions)
         quick_layout.setContentsMargins(0, 0, 0, 0)
         quick_layout.setSpacing(2)
+        quick_layout.addWidget(icon_button("", lambda: page.act_singing(song),
+                                           "取消演唱" if singing else "开始演唱",
+                                           icon_name="stop" if singing else "play", enabled=not locked))
+        finish_slot = QWidget(quick_actions)
+        finish_slot.setFixedSize(22, 28)
+        finish_button = icon_button("", lambda: page.act_finish(song), "完成演唱",
+                                    icon_name="check", enabled=not locked)
+        finish_button.setParent(finish_slot)
+        finish_button.move(0, 3)
+        finish_button.setVisible(singing)
+        quick_layout.addWidget(finish_slot)
         quick_layout.addWidget(icon_button("", lambda: page.act_delete(song),
                                             "锁定后不可删除" if locked else "删除点歌",
                                             line_trash=True,
@@ -585,7 +591,7 @@ class SongRow(QWidget):
             info.addWidget(co_requesters)
             # 重用首行日期和操作列的占位，避免窗口缩放或歌名换行时后续点歌人偏离同一列。
             info.addSpacing(TIME_COLUMN_WIDTH + l1.spacing())
-            info.addSpacing(quick_actions.sizeHint().width() + l1.spacing())
+            info.addSpacing(ACTION_COLUMN_WIDTH + l1.spacing())
         if replaced or rel:
             outer.addLayout(info)
 
@@ -1055,7 +1061,7 @@ class QueuePage(Page):
         header_layout.setSpacing(8)
         for title, width in [("#", 24), ("歌名", 0),
                              ("点歌人", REQUESTER_COLUMN_WIDTH),
-                             ("点歌时间", TIME_COLUMN_WIDTH), ("", 58)]:
+                             ("点歌时间", TIME_COLUMN_WIDTH), ("", ACTION_COLUMN_WIDTH)]:
             label = QLabel(title, self.column_header)
             if width:
                 label.setFixedWidth(width)

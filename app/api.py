@@ -7,7 +7,6 @@ import secrets
 import shutil
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -433,7 +432,15 @@ def create_app(frontend_dir, app_instance, version=APP_VERSION):
                               "source": (load_config().get("blive_source") or "openlive")})
         if _is_stage_listener():
             return json_resp({"connected": False, "room_id": load_config().get("room_id")})
-        return json_resp({"connected": False})
+        retry = getattr(app_holder, "connection_retry_status", None)
+        return json_resp({"connected": False, **(retry() if callable(retry) else {})})
+
+    @app.route("/api/room/reconnect", methods=["POST"])
+    def reconnect_room():
+        reconnect = getattr(app_holder, "reload_config_in_background", None)
+        if not callable(reconnect):
+            return fail("连接服务不可用", 503)
+        return json_resp({"ok": bool(reconnect(force=True))})
 
     # ---------- 房间号模式：可选二维码登录 ----------登录态单独保存，不写入或随主题切换，账号会话不会被舞台外观覆盖。
     @app.route("/api/room-login/status")

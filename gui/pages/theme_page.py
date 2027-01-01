@@ -1484,7 +1484,7 @@ class ThemeStageEditorDialog(QDialog):
 
     def _preview(self):
         try:
-            meta = self._collect_meta()
+            theme_id_from_name(self._theme_name())
         except ValueError as exc:
             self.page.mw.toast(str(exc), "error")
             return

@@ -6,7 +6,7 @@ import time
 from . import db
 from .theme_names import normalize_theme_name, synchronize_theme_metadata
 
-APP_VERSION = "26/11/01"
+APP_VERSION = "27/01/01"
 
 # 房间号模式的 B 站登录会话独立存放，不混入 StageConfig：
 # 舞台主题不会携带账号 Cookie，切换主题也不会覆盖登录状态。

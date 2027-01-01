@@ -2044,6 +2044,14 @@ class SettingsPage(Page):
         self.room_open.setEnabled(False)
         self.room_open.clicked.connect(self._open_room)
         srow.addWidget(self.room_open)
+        self.room_retry = btn("重新连接", "mini", c)
+        self.room_retry.clicked.connect(self._retry_room)
+        self._retry_deadline = 0.0
+        self._manual_retry_deadline = 0.0
+        self._retry_countdown = QTimer(self)
+        self._retry_countdown.setInterval(200)
+        self._retry_countdown.timeout.connect(self._update_retry_text)
+        srow.addWidget(self.room_retry)
         srow.addStretch(1)
         lay.addLayout(srow)
         requested_stage_port = int(self._get("stage_port", 32768) or 32768)
@@ -2412,11 +2420,17 @@ class SettingsPage(Page):
         except ValueError:
             return
         self._on_nav(idx)
-        self._on_nav(idx)
         if hasattr(self, "_param_edit"):
             self._param_edit.setFocus()
 
     def _on_room_changed(self, res):
+        if hasattr(self, "room_retry"):
+            seconds = int((res or {}).get("retry_seconds") or 0)
+            import time
+            self._retry_deadline = time.monotonic() + seconds if seconds else 0.0
+            self._update_retry_text()
+            if seconds:
+                self._retry_countdown.start()
         if not hasattr(self, "room_status"):
             return
         if res and res.get("connected"):
@@ -2430,6 +2444,29 @@ class SettingsPage(Page):
             self.room_status.setText(
                 f'<span style="color:{theme.BADGE_LOCK};font-weight:bold;">●</span> 未连接')
             self.room_open.setEnabled(False)
+
+    def _update_retry_text(self):
+        import math
+        import time
+        seconds = max(0, math.ceil(self._retry_deadline - time.monotonic())) if self._retry_deadline else 0
+        manual = max(0, math.ceil(self._manual_retry_deadline - time.monotonic()))
+        self.room_retry.setText("立即重试（%d秒）" % seconds if seconds else "重新连接")
+        self.room_retry.setEnabled(not manual)
+        if not seconds and not manual:
+            self._retry_countdown.stop()
+
+    def _retry_room(self):
+        import time
+        if time.monotonic() < self._manual_retry_deadline:
+            return
+        self._manual_retry_deadline = time.monotonic() + 5
+        self.room_retry.setEnabled(False)
+        self._retry_countdown.start()
+        def done(result, error):
+            if error:
+                self.api_error(error)
+            self.api.get("/api/status/room", on_result=lambda res, err: self._on_room_changed(res or {}))
+        self.api.post("/api/room/reconnect", {}, on_result=done)
 
     def _open_room(self):
         if self._room_id:

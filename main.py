@@ -14,6 +14,13 @@ import threading
 import time
 from dataclasses import dataclass
 
+# 无控制台程序没有标准输出流，日志处理器和第三方库仍可安全写入空设备。
+if getattr(sys, "frozen", False):
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
 # ---- 依赖引导（默认 vendor 优先，也支持纯环境依赖） ----
 def _runtime_root():
     # 源码、PyInstaller 与 pyside6-deploy/Nuitka 共用的资源根目录。
@@ -30,7 +37,7 @@ _USE_SYSTEM_DEPS = (
     or os.environ.get(_SYSTEM_DEPS_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 )
 _USING_BUNDLED_DEPS = False
-if not _USE_SYSTEM_DEPS and os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+if not getattr(sys, "frozen", False) and not _USE_SYSTEM_DEPS and os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
     sys.path.insert(0, _VENDOR_DIR)
     _USING_BUNDLED_DEPS = True
 
@@ -42,7 +49,7 @@ from app.config import APP_VERSION, load_config, load_room_login_cookies
 from app.logging_config import configure_logging
 
 BASE_DIR = _BASE_DIR
-FRONTEND_DIR = os.path.join(BASE_DIR, "web")
+FRONTEND_DIR = db.program_path("web")
 
 # 首次使用程序旁的 config/ 时复制已有运行数据，并保留源文件作为回退。
 # 使用 SQLite backup 读取 WAL 数据库，避免复制到不一致的数据快照。
@@ -53,6 +60,17 @@ except Exception as exc:  # noqa: BLE001
 
 configure_logging(os.path.join(db.DATA_DIR, "logs"))
 log = logging.getLogger("main")
+
+if hasattr(sys, "_MEIPASS"):
+    # 只在首次运行时放入随包主题，升级和重新启动均不覆盖用户主题或恢复已删除的主题。
+    import shutil
+    bundled_themes = os.path.join(sys._MEIPASS, "initial-themes")
+    themes = os.path.join(db.DATA_DIR, "theme")
+    if not os.path.exists(db.DB_PATH) and not os.path.lexists(themes) and os.path.isdir(bundled_themes):
+        try:
+            shutil.copytree(bundled_themes, themes)
+        except OSError:
+            log.exception("初始化内置主题失败")
 
 
 @dataclass(frozen=True)
@@ -89,6 +107,14 @@ class StageApp:
             on_disconnect=self._on_blive_disconnect,
         )
         self._reload_guard = threading.Lock()
+        self._retry_lock = threading.RLock()
+        self._retry_timer = None
+        self._retry_at = 0.0
+        self._reload_pending = False
+        self._reload_requested = False
+        self._connection_stopped = False
+        self._attempt_generation = 0
+        self._manual_retry_at = 0.0
         self._connected_openlive_code = None
 
     @property
@@ -120,54 +146,140 @@ class StageApp:
             log.exception("处理直播间消息失败")
 
     def _on_blive_disconnect(self):
-        log.info("开放平台连接断开，稍后重连")
-        # 被动断线（网络抖动）→ 触发重连；主动 disconnect 已在 blive 层用 _closing 隔离
-        def delayed():
-            time.sleep(3)
-            self.reload_config_in_background()
-        threading.Thread(target=delayed, daemon=True, name="blive-reconnect").start()
+        self._schedule_retry()
 
-    def reload_config_in_background(self):
+    def _schedule_retry(self):
+        # 所有失败入口共用一个可取消的等待任务，避免心跳、断线和手动请求各自排队重连。
+        with self._retry_lock:
+            if self._connection_stopped or self._retry_timer is not None:
+                return
+            self._retry_at = time.monotonic() + 30
+            def retry():
+                with self._retry_lock:
+                    if self._retry_timer is not timer:
+                        return
+                    self._retry_timer = None
+                    self._retry_at = 0.0
+                self.reload_config_in_background()
+            timer = threading.Timer(30, retry)
+            self._retry_timer = timer
+            self._retry_timer.daemon = True
+            self._retry_timer.start()
+
+    def connection_retry_status(self):
+        import math
+        with self._retry_lock:
+            return {"retry_seconds": max(0, math.ceil(self._retry_at - time.monotonic())) if self._retry_at else 0,
+                    "connecting": self._reload_pending,
+                    "manual_retry_seconds": max(0, math.ceil(self._manual_retry_at - time.monotonic()))}
+
+    def reload_config_in_background(self, force=False):
+        with self._retry_lock:
+            if force and time.monotonic() < self._manual_retry_at:
+                return False
+            if self._connection_stopped or (self._reload_pending and not force):
+                if not force and not self._connection_stopped:
+                    self._reload_requested = True
+                return False
+            if force:
+                self._manual_retry_at = time.monotonic() + 5
+                self.danmu.disconnect()
+                old = self.blive
+                old.on_disconnect = old.on_message = old.on_connect = None
+                threading.Thread(target=old.disconnect, daemon=True, name="blive-close").start()
+                self.blive = BliveClient(
+                    on_message=lambda cmd, data: self._on_blive_message(cmd, data, "openlive"),
+                    on_connect=lambda: log.info("开放平台鉴权成功"), on_disconnect=self._on_blive_disconnect)
+                self._reload_guard = threading.Lock()
+                self._reload_requested = False
+            self._attempt_generation += 1
+            generation = self._attempt_generation
+            attempt_lock = self._reload_guard
+            blive = self.blive
+            self._reload_pending = True
+            if self._retry_timer is not None:
+                self._retry_timer.cancel()
+                self._retry_timer = None
+            self._retry_at = 0.0
         def run():
             try:
-                with self._reload_guard:
+                with attempt_lock:
+                    if generation != self._attempt_generation or self._connection_stopped:
+                        return
                     cfg = load_config()
+                    if generation != self._attempt_generation:
+                        return
                     credentials = (
                         str(cfg.get("openlive_app_id") or "").strip(),
                         str(cfg.get("openlive_access_key_id") or "").strip(),
                         str(cfg.get("openlive_access_key_secret") or "").strip(),
                     )
                     credential_changed = credentials != self._openlive_credentials
-                    if credential_changed and self.blive.is_connected:
-                        self.blive.disconnect()
+                    if credential_changed and blive.is_connected:
+                        blive.disconnect()
                     configure_openlive_credentials(*credentials)
                     self._openlive_credentials = credentials
                     if (cfg.get("blive_source") or "openlive") == "room":
                         room_id = str(cfg.get("room_id") or "").strip()
                         # 保存新房号或清空房号时必须断开旧目标，否则界面已变更但仍在读取原房间。
-                        if self.danmu.is_connected and self.danmu._room_input != room_id:
-                            self.danmu.disconnect()
+                        with self._retry_lock:
+                            if generation != self._attempt_generation:
+                                return
+                            if self.danmu.is_connected and self.danmu._room_input != room_id:
+                                self.danmu.disconnect()
                         if room_id and not self.danmu.is_connected:
-                            self.danmu.connect(room_id)
+                            started = self.danmu.connect(room_id, cancelled=lambda: generation != self._attempt_generation or self._connection_stopped)
+                            if generation != self._attempt_generation:
+                                return
+                            if started:
+                                # 启动 WS 线程不代表鉴权成功；鉴权不响应时必须释放半连接再按失败重试。
+                                deadline = time.monotonic() + 15
+                                while generation == self._attempt_generation and not self._connection_stopped and not self.danmu.is_connected and self.danmu._ws is not None and time.monotonic() < deadline:
+                                    threading.Event().wait(0.1)
+                                with self._retry_lock:
+                                    if generation != self._attempt_generation:
+                                        return
+                                    if not self.danmu.is_connected:
+                                        self.danmu.disconnect()
                         # 房间号模式下关闭开放平台长连，避免双通道抢消息
-                        if self.blive.is_connected:
-                            self.blive.disconnect()
+                        if blive.is_connected:
+                            blive.disconnect()
                     else:
                         code = cfg.get("room_code")
-                        if self.blive.is_connected and self._connected_openlive_code != code:
-                            self.blive.disconnect()
-                        if code and openlive_credentials_configured() and not self.blive.is_connected:
-                            if self.blive.connect(code):
+                        if blive.is_connected and self._connected_openlive_code != code:
+                            blive.disconnect()
+                        if code and openlive_credentials_configured() and not blive.is_connected:
+                            if blive.connect(code) and generation == self._attempt_generation:
                                 self._connected_openlive_code = code
-                        elif not openlive_credentials_configured() and self.blive.is_connected:
-                            self.blive.disconnect()
-                        if self.danmu.is_connected:
-                            self.danmu.disconnect()
+                        elif not openlive_credentials_configured() and blive.is_connected:
+                            blive.disconnect()
+                        with self._retry_lock:
+                            if generation != self._attempt_generation:
+                                return
+                            if self.danmu.is_connected:
+                                self.danmu.disconnect()
             except Exception:
                 log.exception("直播间连接失败")
             finally:
+                with self._retry_lock:
+                    if generation != self._attempt_generation:
+                        db.close_conn()
+                        return
+                    self._reload_pending = False
+                    reload_requested = getattr(self, "_reload_requested", False)
+                    self._reload_requested = False
+                try:
+                    cfg = load_config()
+                    target = cfg.get("room_id") if cfg.get("blive_source") == "room" else cfg.get("room_code")
+                    if target and not self.live_client.is_connected:
+                        self._schedule_retry()
+                except Exception:
+                    log.exception("更新重连状态失败")
                 db.close_conn()  # 回收本线程的 SQLite 连接
+                if reload_requested:
+                    self.reload_config_in_background()
         threading.Thread(target=run, daemon=True, name="blive-reload").start()
+        return True
 
     def heartbeat_loop(self):
         # API 心跳（10s）：openlive 互动心跳；双通道断开时按 30s 周期尝试重连（降低失败日志频率）
@@ -187,10 +299,11 @@ class StageApp:
                 if self.danmu.is_connected:
                     continue
                 # 未连接：按 30s 周期尝试（仅当配置了房间身份码或房间号，避免无配置时高频刷日志）
-                time.sleep(20)  # 10 + 20 = 30s 周期
                 cfg = load_config()
                 if (cfg.get("room_code") and openlive_credentials_configured()) or str(cfg.get("room_id") or "").strip():
-                    self.reload_config_in_background()
+                    with self._retry_lock:
+                        if not self._reload_pending:
+                            self._schedule_retry()
             except Exception:
                 pass
 
@@ -201,10 +314,8 @@ class StageApp:
         # OBS 舞台则保留用户配置的端口；冲突时按既有避让规则选取实际可用端口。
         # 两个 HTTP 服务器共享同一 Flask 应用与进程内业务状态，不会复制队列或直播连接。
         from app.api import create_app
-        from app.db import init_db
         from werkzeug.serving import make_server
 
-        init_db()
         # 登录会话独立于舞台主题；启动时恢复，失效时用户仍可在“直播间”主动退出或重新扫码。
         saved_login = load_room_login_cookies()
         if saved_login:
@@ -261,6 +372,14 @@ class StageApp:
             time.sleep(0.5)
 
     def stop_services(self):
+        with self._retry_lock:
+            self._connection_stopped = True
+            if self._retry_timer:
+                self._retry_timer.cancel()
+                self._retry_timer = None
+            self._retry_at = 0.0
+        self.danmu.disconnect()
+        self.blive.disconnect()
         # 正常关闭时释放两个监听端口，避免遗留服务影响下一次启动。
         servers, self._servers = self._servers, []
         for server in servers:
@@ -314,7 +433,8 @@ def check_port_owner(port):
     # 检测端口被哪个进程占用（Windows：netstat + tasklist）。返回 {pid, name} 或 None
     try:
         import subprocess
-        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=8).stdout
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=8, creationflags=flags).stdout
         pid = None
         for line in out.splitlines():
             if f":{port} " in line and "LISTENING" in line.upper():
@@ -325,7 +445,7 @@ def check_port_owner(port):
         if not pid or not pid.isdigit():
             return None
         out2 = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                              capture_output=True, text=True, timeout=8).stdout
+                              capture_output=True, text=True, timeout=8, creationflags=flags).stdout
         name = out2.strip().split('","')[0].strip('"') if out2.strip() else "?"
         return {"pid": int(pid), "name": name}
     except Exception:
@@ -517,7 +637,9 @@ def main():
     parser.add_argument("--system-deps", action="store_true",
                         help="跳过项目 vendor/，只使用已按 requirements.txt 安装的环境依赖")
     args = parser.parse_args()
-    if _USING_BUNDLED_DEPS:
+    if getattr(sys, "frozen", False):
+        log.info("依赖来源：单文件内置运行环境")
+    elif _USING_BUNDLED_DEPS:
         log.info("依赖来源：项目内置 vendor/")
     else:
         log.info("依赖来源：当前 Python 环境（vendor/ 已跳过或不存在）")
@@ -526,10 +648,10 @@ def main():
                  "、".join(_legacy_migration.get("assets") or []) or "无附加目录")
     elif _legacy_migration.get("reason") == "error":
         log.warning("未能自动迁移旧运行数据：%s", _legacy_migration.get("error"))
+    # StageApp 构造时即读取配置，指定端口与默认启动均须先建表，服务启动时无需重复迁移。
+    db.init_db()
     if args.port is None:
-        # 初次启动时表尚未建立，先初始化以读取默认/已保存的端口设置。
         try:
-            db.init_db()
             args.port = int(load_config().get("stage_port", 32768) or 32768)
         except Exception:
             log.exception("读取本地服务端口失败，使用默认端口 32768")
@@ -576,4 +698,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        log.exception("程序启动或运行失败")
+        raise

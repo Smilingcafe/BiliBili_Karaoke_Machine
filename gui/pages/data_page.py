@@ -47,7 +47,6 @@ class _HistoryTab(QWidget):
     def __init__(self, page):
         super().__init__()
         self.page = page
-        self._loaded = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
@@ -172,7 +171,6 @@ class _HistoryTab(QWidget):
             self.page.api_error(err)
             return
         self.page.api_ok()
-        self._loaded = True
         if self.pager.total == 0:
             self.pager.reset(res.get("total") or 0)
         self._fill(res)
@@ -414,7 +412,6 @@ class _GroupTab(QWidget):
         super().__init__()
         self.page = page
         self.kind = kind
-        self._loaded = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
@@ -493,7 +490,6 @@ class _GroupTab(QWidget):
             self.page.api_error(err)
             return
         self.page.api_ok()
-        self._loaded = True
         if self.pager.total == 0:
             self.pager.reset(res.get("total") or 0)
         songs = (res or {}).get("songs") or []

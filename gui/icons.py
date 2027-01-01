@@ -60,6 +60,15 @@ def icon(name, color="#657087", size=20):
             line(18, 21, 19, 6)
             line(10, 10, 10, 17)
             line(14, 10, 14, 17)
+        elif name == "play":
+            line(7, 4, 20, 12)
+            line(20, 12, 7, 20)
+            line(7, 20, 7, 4)
+        elif name == "stop":
+            rect(5, 5, 14, 14, 1)
+        elif name == "check":
+            line(4, 12, 9, 17)
+            line(9, 17, 20, 6)
         elif name == "more":
             p.setBrush(QColor(color))
             for y in (5, 12, 19):

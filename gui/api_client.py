@@ -72,7 +72,6 @@ class ApiClient(QObject):
         self._ids = itertools.count(1)
         self._sse_thread = None
         self._sse_alive = False
-        self._sse_resp = None
         self._closing = False
 
     # ---- 任务派发 ----
@@ -208,7 +207,6 @@ class ApiClient(QObject):
                 if r.status_code != 200:
                     r.close()
                     raise ApiError("SSE HTTP %d" % r.status_code)
-                self._sse_resp = r
                 try:
                     self.stream_status.emit(True)
                 except RuntimeError:
@@ -236,7 +234,6 @@ class ApiClient(QObject):
                 except RuntimeError:
                     return
             finally:
-                self._sse_resp = None
                 if r is not None:
                     try:
                         r.close()  # 仅由读取它的 SSE 线程关闭，避免跨线程 I/O 锁竞争

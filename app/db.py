@@ -46,7 +46,8 @@ PROGRAM_ROOT = _program_root()
 
 def program_path(*parts: str) -> str:
     # 返回程序包内资源的绝对路径；调用方只需提供相对片段。
-    return os.path.normpath(os.path.join(PROGRAM_ROOT, *parts))
+    root = getattr(sys, "_MEIPASS", PROGRAM_ROOT) if parts and parts[0] in ("web", "vendor") else PROGRAM_ROOT
+    return os.path.normpath(os.path.join(root, *parts))
 
 
 def resolve_program_path(value: str | None, default_relative: str) -> str:

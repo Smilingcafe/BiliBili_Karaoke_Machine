@@ -22,7 +22,11 @@
 
 ## 下载与启动
 
-### 便携版：解压即用
+### Windows 单文件版
+
+从 [Releases](https://github.com/Smilingcafe/BiliBili_Karaoke_Machine/releases) 下载 Windows x64 的 `.exe` 附件，放入单独的可写文件夹，双击启动，无需安装 Python。首次运行会在程序旁创建 `config` 文件夹。更新前请退出程序，替换 EXE 并保留 `config` 文件夹。分享时只发送 EXE。
+
+### 旧版便携 ZIP
 
 从 [Releases](https://github.com/Smilingcafe/BiliBili_Karaoke_Machine/releases) 下载名称包含 `portable` 的 Windows ZIP 附件，完整解压到可写目录，双击 `启动点歌姬.bat`。
 
